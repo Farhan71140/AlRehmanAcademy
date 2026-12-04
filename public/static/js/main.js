@@ -35,8 +35,22 @@ setTimeout(()=>{pending.forEach(e=>{if(e.getBoundingClientRect().top<innerHeight
  const chips=g.querySelectorAll('.chip'),amt=g.querySelector('#d-amt'),cause=g.querySelector('#d-cause'),go=g.querySelector('#d-go'),hint=g.querySelector('#d-hint');
  chips.forEach(c=>c.addEventListener('click',()=>{chips.forEach(x=>x.classList.remove('sel'));c.classList.add('sel');amt.value=c.dataset.v}));
  amt.addEventListener('input',()=>chips.forEach(x=>x.classList.toggle('sel',x.dataset.v===amt.value)));
+ const csrf=(document.querySelector('meta[name="csrf"]')||{}).content||'',goLabel=go?go.textContent:'',hint0=hint?hint.textContent:'';
+ const reset=()=>{if(!go)return;go.disabled=false;go.textContent=goLabel};
+ /* Safepay: our server creates the checkout session, then we send the donor to Safepay's secure page */
+ const payNow=async a=>{go.disabled=true;go.textContent='Connecting\u2026';hint.textContent='Connecting to our secure payment page\u2026';
+  try{
+   const r=await fetch(g.dataset.start,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+    body:JSON.stringify({amount:a,cause:cause.value,name:(g.querySelector('#d-name')||{}).value||'',email:(g.querySelector('#d-email')||{}).value||''})});
+   const j=await r.json().catch(()=>({}));
+   if(r.ok&&j.url){location.href=j.url;return}
+   hint.textContent=j.error||'Could not start the payment. Please try again, or message us on WhatsApp.';
+  }catch(e){hint.textContent='Network problem. Please check your connection and try again.'}
+  reset()};
+ addEventListener('pageshow',e=>{if(e.persisted){reset();hint.textContent=hint0}}); // back button from the payment page
  if(go)go.addEventListener('click',()=>{const a=Math.round(parseFloat(amt.value)*100)/100;
    if(!(a>=1)){hint.textContent='Please choose or enter an amount first (minimum $1).';amt.focus();return}
+   if(g.dataset.pay==='1'){payNow(a);return}
    const link=(g.dataset.link||'').trim();
    if(/^https:\/\//i.test(link)){
      window.open(link.replace('{amount}',a),'_blank','noopener');

@@ -28,7 +28,7 @@
 <ol class="steps">{% for t in ["Submit an enquiry","Receive guidance","Confirm your course","Begin learning"] %}<li class="rv"><span>{{ loop.index }}</span>{{ t }}</li>{% endfor %}</ol></div>
 <div class="reveal-img"><img src="{{ img('admission-study.webp') }}" alt="Desk with open Quran and writing materials" loading="lazy"></div></div></section>
 
-<section class="sec give" id="donate" data-upi="{{ C.donate_upi }}" data-payee="{{ C.donate_payee }}" data-link="{{ C.donate_link }}"><div class="w">
+<section class="sec give" id="donate" data-upi="{{ C.donate_upi }}" data-payee="{{ C.donate_payee }}" data-link="{{ C.donate_link }}" data-pay="{{ 1 if safepay_on else 0 }}" data-start="{{ url_for('pay_start') }}"><div class="w">
 <div class="ghead"><div><p class="eb rv">Give &middot; Sadaqah &middot; Zakat</p><h2 class="rv">Give for the sake of <em>Allah.</em></h2><p class="rv" style="max-width:56ch">{{ C.donate_intro }}</p></div>
 <blockquote class="gquote rv">&ldquo;When a person dies, his deeds come to an end except three: ongoing charity, knowledge that benefits others, and a righteous child who prays for him.&rdquo;<cite>Sahih Muslim</cite></blockquote></div>
 
@@ -51,7 +51,10 @@
 <label style="margin-top:16px">Or enter your own amount (USD)<input id="d-amt" type="number" inputmode="numeric" min="1" step="any" placeholder="e.g. 75"></label>
 <p class="gsub" style="margin-top:22px">2. Choose a cause</p>
 <label><select id="d-cause"><option>Where it is needed most</option><option>Masjid Construction &amp; Care</option><option>Feed the Hungry</option><option>Orphans &amp; Widows</option><option>Quran &amp; Islamic Education</option><option>Zakat</option><option>Sadaqah Jariyah</option><option>Medical &amp; Emergency Aid</option><option>Qurbani &amp; Eid</option></select></label>
-<button type="button" id="d-go" class="btn gold full" style="margin-top:22px">{{ 'Donate now' if C.donate_link else 'Donate via WhatsApp' }}</button><p id="d-hint" class="ghint">{{ 'You will be taken to our secure payment page.' if C.donate_link else 'We will reply on WhatsApp with the payment details.' }}</p>
+{% if safepay_on %}<p class="gsub" style="margin-top:22px">3. Your details <span style="opacity:.6">(optional)</span></p>
+<label>Your name<input id="d-name" maxlength="120" autocomplete="name"></label>
+<label style="margin-top:12px">Email, for your receipt<input id="d-email" type="email" maxlength="160" autocomplete="email"></label>{% endif %}
+<button type="button" id="d-go" class="btn gold full" style="margin-top:22px">{{ 'Donate securely' if safepay_on else ('Donate now' if C.donate_link else 'Donate via WhatsApp') }}</button><p id="d-hint" class="ghint">{{ 'You will be taken to our secure payment page powered by Safepay.' if safepay_on else ('You will be taken to our secure payment page.' if C.donate_link else 'We will reply on WhatsApp with the payment details.') }}</p>
 </div>
 
 <div class="gpay"><h3>Scan or transfer</h3>

@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block title %}Payment status · Al Rehman Islamic Academy{% endblock %}{% block body %}
+{% set s = p.status %}
+<section class="sec deep" style="padding-top:170px"><div class="w narrow" style="text-align:center">
+{% if s == 'paid' %}
+<p class="eb">Payment received</p><h1>JazakAllah <em>khayran.</em></h1>
+<p>We have received your {{ p.amount_minor|money(p.currency) }} {{ p.kind }}{% if p.cause %} for <b>{{ p.cause }}</b>{% endif %}. May Allah accept it from you and reward you abundantly.</p>
+{% elif s == 'cancelled' %}
+<p class="eb">Payment cancelled</p><h1>No payment <em>was taken.</em></h1>
+<p>You cancelled before completing the payment, so nothing was charged. You are welcome to try again whenever you are ready.</p>
+{% elif s == 'review' %}
+<p class="eb">Needs a quick check</p><h1>We are <em>verifying.</em></h1>
+<p>Your payment went through but we could not confirm it automatically. Please contact us on WhatsApp with the reference below and we will sort it out.</p>
+{% elif s == 'failed' %}
+<p class="eb">Payment not completed</p><h1>Something <em>went wrong.</em></h1>
+<p>We could not complete this payment. Nothing has been confirmed on our side. Please try again, or contact us on WhatsApp.</p>
+{% else %}
+<p class="eb">Confirming</p><h1>Checking your <em>payment.</em></h1>
+<p>We are waiting for confirmation from the payment provider. This page will refresh by itself.</p>
+{% if n < 6 %}<script>setTimeout(function(){location.replace("{{ url_for('pay_return', ref=p.ref, n=n+1) }}")},4000)</script>{% else %}<p>If you completed the payment, it can take a few minutes to appear. Contact us on WhatsApp if it does not.</p>{% endif %}
+{% endif %}
+<p style="opacity:.65;font-size:14px;margin-top:22px">Reference: SP-{{ p.id }}{% if p.tracker %} · {{ p.tracker }}{% endif %}</p>
+<div class="cta" style="justify-content:center;margin-top:28px"><a class="btn gold" href="{{ url_for('home') }}#donate">{{ 'Donate again' if s == 'paid' else 'Back to donations' }}</a><a class="btn line" href="https://wa.me/923192788158" target="_blank" rel="noopener">WhatsApp Us</a></div>
+</div></section>{% endblock %}
