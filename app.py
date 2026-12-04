@@ -1,9 +1,12 @@
 import csv, json, os, secrets, time
+import urllib.error
+import urllib.parse
 import urllib.request
 from functools import wraps
 
 import psycopg2
 import psycopg2.extras
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask import (Flask, render_template, request, redirect, url_for, session,
                    flash, g, abort, jsonify)
 
@@ -14,6 +17,7 @@ except ImportError:
     pass
 
 app = Flask(__name__, static_folder="public/static")
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)  # so https URLs are built correctly behind Vercel
 ON_VERCEL = bool(os.environ.get("VERCEL"))
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),  # set SECRET_KEY on Vercel!
@@ -27,6 +31,20 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")  # staff login password
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")      # key for the chat assistant (set on Vercel)
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
 STATUSES = ["New", "Contacted", "Assessment", "Enrolled", "Declined"]
+
+# Safepay online payments (set these on Vercel > Settings > Environment Variables)
+SAFEPAY_API_KEY = os.environ.get("SAFEPAY_API_KEY", "").strip()        # public key, starts with sec_
+SAFEPAY_SECRET_KEY = os.environ.get("SAFEPAY_SECRET_KEY", "").strip()  # secret key, never put in the browser
+_live = os.environ.get("SAFEPAY_ENV", "sandbox").strip().lower().startswith("prod")
+SAFEPAY_ENV = "production" if _live else "sandbox"
+SAFEPAY_API = "https://api.getsafepay.com" if _live else "https://sandbox.api.getsafepay.com"
+SAFEPAY_CHECKOUT = "https://getsafepay.com" if _live else "https://sandbox.api.getsafepay.com"
+SAFEPAY_CURRENCY = os.environ.get("SAFEPAY_CURRENCY", "USD").strip().upper()  # USD or PKR
+SAFEPAY_ON = bool(SAFEPAY_API_KEY and SAFEPAY_SECRET_KEY)
+SITE_URL = os.environ.get("SITE_URL", "").strip().rstrip("/")  # e.g. https://alrehman.vercel.app (optional)
+PAY_MIN, PAY_MAX = 1, 50000
+CAUSES = ["Where it is needed most", "Masjid Construction & Care", "Feed the Hungry", "Orphans & Widows",
+          "Quran & Islamic Education", "Zakat", "Sadaqah Jariyah", "Medical & Emergency Aid", "Qurbani & Eid"]
 
 CATS = {"male": ("Male Islamic Courses", "male-quran.webp", 24),
         "female": ("Female Islamic Courses", "female-quran.webp", 24),
@@ -120,6 +138,42 @@ def init():
         c.close()
 
 
+PAYMENTS_DDL = """
+CREATE TABLE IF NOT EXISTS payments (
+  id           bigserial PRIMARY KEY,
+  ref          text UNIQUE NOT NULL,
+  kind         text NOT NULL DEFAULT 'donation',
+  cause        text NOT NULL DEFAULT '',
+  amount_minor integer NOT NULL,
+  currency     text NOT NULL DEFAULT 'USD',
+  donor_name   text NOT NULL DEFAULT '',
+  donor_email  text NOT NULL DEFAULT '',
+  tracker      text UNIQUE,
+  status       text NOT NULL DEFAULT 'pending',
+  env          text NOT NULL DEFAULT 'sandbox',
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  paid_at      timestamptz
+);
+ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+"""
+
+
+def ensure_payments():
+    """Creates the payments table if it does not exist yet (safe to run every time)."""
+    if not DATABASE_URL:
+        return
+    c = connect()
+    try:
+        with c.cursor() as cur:
+            cur.execute(PAYMENTS_DDL)
+        c.commit()
+    except Exception as e:
+        c.rollback()
+        print("payments table problem:", e)
+    finally:
+        c.close()
+
+
 _cc = {"t": 0, "v": {}}
 
 
@@ -142,12 +196,12 @@ def csrf_token():
 
 @app.context_processor
 def inject():
-    return dict(C=content(), CATS=CATS, csrf=csrf_token, is_admin=bool(session.get("admin")))
+    return dict(C=content(), CATS=CATS, csrf=csrf_token, is_admin=bool(session.get("admin")), safepay_on=SAFEPAY_ON)
 
 
 @app.before_request
 def check_csrf():
-    if request.method == "POST":
+    if request.method == "POST" and request.endpoint not in ("pay_return", "pay_cancel"):  # Safepay may POST back here
         token = request.form.get("_csrf") or request.headers.get("X-CSRF-Token")
         if not token or token != session.get("_csrf"):
             abort(400)
@@ -220,6 +274,7 @@ def chat_prompt():
     phone = C.get("contact_phone") or "+92 319 2788158"
     email = f", email {C['contact_email']}" if C.get("contact_email") else ""
     divisions = ", ".join(v[0] for v in CATS.values())
+    online = " Donors can pay online by card on a secure Safepay payment page." if SAFEPAY_ON else ""
     return f"""You are the friendly website assistant for Al Rehman Islamic Academy, which offers structured Islamic education for men, women, children and professionals.
 
 You help visitors with: choosing a course, course durations and categories, how to apply, and how to donate.
@@ -228,7 +283,7 @@ Academy facts:
 - Divisions: {divisions}.
 - Admissions: the visitor submits the enquiry form in the Contact section of the home page (/#contact). The admissions team replies personally and guides the choice of course. Learning preference can be online, in person or no preference.
 - Contact: phone and WhatsApp {phone}{email}.
-- Donations: the Donate section of the home page (/#donate). Visitors pick an amount in US dollars ($20, $50, $100, $150, $200, or their own amount) and a cause: masjid construction and care, feeding the hungry, orphans and widows, Quran and Islamic education, Zakat, Sadaqah Jariyah, medical and emergency aid, Qurbani and Eid.
+- Donations: the Donate section of the home page (/#donate). Visitors pick an amount in US dollars ($20, $50, $100, $150, $200, or their own amount) and a cause: masjid construction and care, feeding the hungry, orphans and widows, Quran and Islamic education, Zakat, Sadaqah Jariyah, medical and emergency aid, Qurbani and Eid.{online}
 
 Course catalog (name, recommended duration, page link):
 {catalog}
@@ -283,7 +338,8 @@ def api_chat():
 def health():
     """Temporary diagnostic page: open /health to see what is wrong. Delete this route when everything works."""
     out = {"DATABASE_URL set": bool(DATABASE_URL), "SECRET_KEY set": bool(os.environ.get("SECRET_KEY")),
-           "ADMIN_PASSWORD set": bool(ADMIN_PASSWORD)}
+           "ADMIN_PASSWORD set": bool(ADMIN_PASSWORD),
+           "SAFEPAY keys set": SAFEPAY_ON, "SAFEPAY env": SAFEPAY_ENV}
     if not DATABASE_URL:
         out["fix"] = "Add DATABASE_URL under Vercel > Settings > Environment Variables, then redeploy."
         return jsonify(out), 500
@@ -326,6 +382,119 @@ def enquire():
     return redirect(url_for("home") + "#contact")
 
 
+# ---------------------------------------------------------------- online payments (Safepay)
+@app.template_filter("money")
+def money(minor, cur="USD"):
+    sym = {"USD": "$", "PKR": "Rs. "}.get(cur, cur + " ")
+    return f"{sym}{(minor or 0) / 100:,.2f}"
+
+
+def sfpy(method, path, body=None):
+    """Small helper for Safepay's server API. The secret key goes in a header and never reaches the browser."""
+    req = urllib.request.Request(
+        SAFEPAY_API + path, method=method, data=None if body is None else json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "X-SFPY-MERCHANT-SECRET": SAFEPAY_SECRET_KEY,
+                 "User-Agent": "alrehman-site/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        print("safepay error", e.code, path, e.read()[:300])
+        raise
+
+
+_pay_hits = {}
+
+
+@app.route("/pay/start", methods=["POST"])
+def pay_start():
+    """Called by the donate form: records the payment, asks Safepay for a checkout session, returns its URL."""
+    if not SAFEPAY_ON:
+        return jsonify(error="Online payment is not available right now. Please use WhatsApp."), 503
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or request.remote_addr or "?"
+    now = time.time()
+    recent = [t for t in _pay_hits.get(ip, []) if now - t < 60]
+    if len(recent) >= 6:
+        return jsonify(error="Too many attempts. Please wait a minute and try again."), 429
+    if len(_pay_hits) > 2000:
+        _pay_hits.clear()
+    _pay_hits[ip] = recent + [now]
+
+    d = request.get_json(silent=True) or {}
+    try:
+        amount = round(float(d.get("amount")), 2)
+    except (TypeError, ValueError):
+        amount = 0
+    if not (PAY_MIN <= amount <= PAY_MAX):
+        return jsonify(error=f"Please enter an amount between {PAY_MIN} and {PAY_MAX}."), 400
+    minor = int(round(amount * 100))  # Safepay wants the smallest unit: cents / paisa
+    cause = str(d.get("cause") or "")
+    cause = cause if cause in CAUSES else CAUSES[0]
+    name = str(d.get("name") or "").strip()[:120]
+    email = str(d.get("email") or "").strip()[:160]
+    if email and ("@" not in email or " " in email):
+        email = ""
+
+    ref = secrets.token_urlsafe(12)
+    run("INSERT INTO payments(ref,kind,cause,amount_minor,currency,donor_name,donor_email,env) VALUES(%s,'donation',%s,%s,%s,%s,%s,%s)",
+        (ref, cause, minor, SAFEPAY_CURRENCY, name, email, SAFEPAY_ENV))
+    try:
+        session_ = sfpy("POST", "/order/payments/v3/", {
+            "merchant_api_key": SAFEPAY_API_KEY, "intent": "CYBERSOURCE", "mode": "payment",
+            "currency": SAFEPAY_CURRENCY, "amount": minor, "metadata": {"order_id": ref}})
+        tracker = session_["data"]["tracker"]["token"]
+        tbt = sfpy("POST", "/client/passport/v1/token", {})["data"]
+        base = SITE_URL or request.url_root.rstrip("/")
+        qs = urllib.parse.urlencode({
+            "environment": SAFEPAY_ENV, "tracker": tracker, "tbt": tbt, "source": "hosted", "order_id": ref,
+            "redirect_url": base + url_for("pay_return", ref=ref), "cancel_url": base + url_for("pay_cancel", ref=ref)})
+        run("UPDATE payments SET tracker=%s WHERE ref=%s", (tracker, ref))
+        return jsonify(url=f"{SAFEPAY_CHECKOUT}/embedded/?{qs}")
+    except Exception as e:
+        print("pay_start failed:", type(e).__name__, str(e)[:200])
+        db().rollback()
+        run("UPDATE payments SET status='failed' WHERE ref=%s", (ref,))
+        return jsonify(error="Could not open the payment page. Please try again, or message us on WhatsApp."), 502
+
+
+def _payment(ref):
+    return one("SELECT * FROM payments WHERE ref=%s", (ref,)) or abort(404)
+
+
+@app.route("/pay/return/<ref>", methods=["GET", "POST"])
+def pay_return(ref):
+    """Shopper lands here after paying. We never trust the URL: we ask Safepay for the real tracker state."""
+    p = _payment(ref)
+    if p["status"] != "paid" and p["tracker"] and SAFEPAY_ON:
+        try:
+            tr = sfpy("GET", "/reporter/api/v1/payments/" + urllib.parse.quote(p["tracker"]))["data"]["tracker"]
+            if tr.get("state") == "TRACKER_ENDED":  # TRACKER_ENDED = payment completed
+                q = (tr.get("purchase_totals") or {}).get("quote_amount") or {}
+                if q and (q.get("amount") != p["amount_minor"] or str(q.get("currency", "")).upper() != p["currency"]):
+                    print("payment amount mismatch", ref, q)
+                    run("UPDATE payments SET status='review' WHERE id=%s AND status<>'paid'", (p["id"],))
+                else:
+                    run("UPDATE payments SET status='paid', paid_at=now() WHERE id=%s AND status<>'paid'", (p["id"],))
+        except Exception as e:
+            print("pay_return check failed:", type(e).__name__, str(e)[:200])
+            db().rollback()
+        p = _payment(ref)
+    try:
+        n = int(request.args.get("n", "0"))
+    except ValueError:
+        n = 0
+    return render_template("pay_result.html", p=p, n=n)
+
+
+@app.route("/pay/cancel/<ref>", methods=["GET", "POST"])
+def pay_cancel(ref):
+    p = _payment(ref)
+    if p["status"] == "pending":
+        run("UPDATE payments SET status='cancelled' WHERE id=%s AND status='pending'", (p["id"],))
+        p = _payment(ref)
+    return render_template("pay_result.html", p=p, n=99)
+
+
 # ---------------------------------------------------------------- staff area
 @app.route("/admin/login", methods=["GET", "POST"])
 def login():
@@ -352,7 +521,10 @@ def logout():
 @admin_only
 def admin():
     return render_template("admin.html", enq=many("SELECT * FROM enquiries ORDER BY id DESC"),
-                           rows=many("SELECT * FROM courses ORDER BY category, name"))
+                           rows=many("SELECT * FROM courses ORDER BY category, name"),
+                           pays=many("SELECT * FROM payments ORDER BY id DESC LIMIT 200"),
+                           paid=many("SELECT currency, SUM(amount_minor) AS total, COUNT(*) AS n FROM payments "
+                                     "WHERE status='paid' GROUP BY currency"))
 
 
 @app.route("/admin/course/<cid>", methods=["GET", "POST"])
@@ -401,5 +573,6 @@ def save_content():
 
 
 init()
+ensure_payments()
 if __name__ == "__main__":
     app.run(debug=False)
