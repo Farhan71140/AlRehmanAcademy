@@ -1,9 +1,35 @@
 {% extends "base.html" %}{% block body %}<section class="sec deep" style="padding-top:150px"><div class="w admin"><h1>Dashboard</h1><a href="{{ url_for('logout') }}">Sign out</a>
 {% for m in get_flashed_messages() %}<div class="note">{{ m }}</div>{% endfor %}
-<h2 id="enquiries">Enquiries &amp; applications ({{ enq|length }})</h2><div class="tbl">{% for e in enq %}<div class="row"><b>{{ e.name }}</b><span>{{ e.email }} · {{ e.phone }}</span><span>{{ e.category }} · {{ e.course }} · {{ e.pref }} · age {{ e.age }} · {{ e.gender }}</span><span>{{ e.message }}</span>
-<form method="post" action="{{ url_for('enquiry_status', eid=e.id) }}"><input type="hidden" name="_csrf" value="{{ csrf() }}"><select name="status">{% for s in ["New","Contacted","Assessment","Enrolled","Declined"] %}<option {{ 'selected' if e.status==s }}>{{ s }}</option>{% endfor %}</select><button class="btn line sm">Update</button></form>
-<form method="post" action="{{ url_for('enquiry_delete', eid=e.id) }}" onsubmit="return confirm('Delete this enquiry permanently?')"><input type="hidden" name="_csrf" value="{{ csrf() }}"><button class="btn line sm">Delete</button></form></div>{% else %}<p>No enquiries yet.</p>{% endfor %}</div>
-<h2 id="payments">Online payments ({{ pays|length }})</h2>{% if paid %}<p>Paid so far: {% for t in paid %}<b>{{ t.total|money(t.currency) }}</b> ({{ t.n }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}<div class="tbl">{% for p in pays %}<div class="row"><b>{{ p.amount_minor|money(p.currency) }} · {{ p.status|upper }}</b><span>{{ p.donor_name or 'Anonymous' }}{% if p.donor_email %} · {{ p.donor_email }}{% endif %}</span><span>{{ p.kind }} · {{ p.cause }} · {{ p.env }} · {{ p.created_at.strftime('%d %b %Y %H:%M') }}</span><span>Tracker: {{ p.tracker or '-' }}</span></div>{% else %}<p>No online payments yet.</p>{% endfor %}</div>
+<style>
+.enq{display:grid;gap:10px 28px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin:10px 0 14px}
+.enq div small{display:block;font-size:.68rem;letter-spacing:.16em;text-transform:uppercase;opacity:.6;margin-bottom:2px}
+.enq div span{overflow-wrap:anywhere}
+.enq .wide{grid-column:1/-1}
+.enq-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px}
+.enq-h em{font-style:normal;font-size:.8rem;opacity:.6}
+.acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.acts form{display:flex;gap:10px;align-items:center;margin:0}
+</style>
+<h2 id="enquiries">Enquiries &amp; applications ({{ enq|length }})</h2><div class="tbl">{% for e in enq %}<div class="row">
+<div class="enq-h"><b>{{ e.name }}</b>{% if e.created_at %}<em>Submitted {{ e.created_at.strftime('%d %b %Y, %H:%M') }}</em>{% endif %}<em>Status: {{ e.status }}</em></div>
+<div class="enq">
+<div><small>Email</small><span><a href="mailto:{{ e.email }}">{{ e.email }}</a></span></div>
+<div><small>Mobile / WhatsApp</small><span><a href="tel:{{ e.phone|replace(' ','') }}">{{ e.phone }}</a></span></div>
+<div><small>Age</small><span>{{ e.age if e.age else 'Not given' }}</span></div>
+<div><small>Gender</small><span>{{ e.gender or 'Not given' }}</span></div>
+<div><small>Course category</small><span>{{ CATS[e.category][0] if e.category in CATS else (e.category or 'Not given') }}</span></div>
+<div><small>Preferred course</small><span>{{ e.course or 'Not given' }}</span></div>
+<div><small>Learning preference</small><span>{{ e.pref or 'Not given' }}</span></div>
+<div class="wide"><small>Message</small><span>{{ e.message or 'No message' }}</span></div>
+</div>
+<div class="acts"><form method="post" action="{{ url_for('enquiry_status', eid=e.id) }}"><input type="hidden" name="_csrf" value="{{ csrf() }}"><select name="status">{% for s in ["New","Contacted","Assessment","Enrolled","Declined"] %}<option {{ 'selected' if e.status==s }}>{{ s }}</option>{% endfor %}</select><button class="btn line sm">Update</button></form>
+<form method="post" action="{{ url_for('enquiry_delete', eid=e.id) }}" onsubmit="return confirm('Delete this enquiry permanently?')"><input type="hidden" name="_csrf" value="{{ csrf() }}"><button class="btn line sm">Delete</button></form></div></div>{% else %}<p>No enquiries yet.</p>{% endfor %}</div>
+
+<h2 id="payments">Online donations ({{ pays|length }})</h2>
+{% if paid %}<p>Received so far: {% for t in paid %}<b>{{ t.total|money(t.currency) }}</b> ({{ t.n }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+{% if pays|selectattr('env','equalto','sandbox')|list %}<form method="post" action="{{ url_for('payments_clear_test') }}" onsubmit="return confirm('Delete ALL sandbox (test) donation records? Live donations are not touched.')"><input type="hidden" name="_csrf" value="{{ csrf() }}"><button class="btn line sm">Clear all test (sandbox) records</button></form>{% endif %}
+<div class="tbl">{% for p in pays %}<div class="row"><b>{{ p.amount_minor|money(p.currency) }} · {{ p.status|upper }}</b><span>{{ p.donor_name or 'Anonymous' }}{% if p.donor_email %} · {{ p.donor_email }}{% endif %}</span><span>{{ p.cause }} · {{ 'TEST (sandbox)' if p.env == 'sandbox' else 'Live' }} · {{ p.created_at.strftime('%d %b %Y %H:%M') }}</span><span>Tracker: {{ p.tracker or '-' }}</span>
+{% if p.status != 'paid' %}<form method="post" action="{{ url_for('payment_delete', pid=p.id) }}" onsubmit="return confirm('Delete this record?')"><input type="hidden" name="_csrf" value="{{ csrf() }}"><button class="btn line sm">Delete</button></form>{% endif %}</div>{% else %}<p>No online donations yet.</p>{% endfor %}</div>
 <h2>Courses ({{ rows|length }}) <a class="btn gold sm" href="{{ url_for('edit_course', cid='new') }}">Add course</a></h2><div class="tbl">{% for c in rows %}<div class="row"><a href="{{ url_for('edit_course', cid=c.id) }}">{{ c.name }}</a><span>{{ c.category }} · {{ c.duration }}</span></div>{% endfor %}</div>
 <h2 id="content">Website content</h2><form method="post" action="{{ url_for('save_content') }}" class="form"><input type="hidden" name="_csrf" value="{{ csrf() }}">
 {% for k,v in C.items() %}<label class="full">{{ k.replace('_',' ').title() }}<textarea name="{{ k }}" rows="2">{{ v }}</textarea></label>{% endfor %}<button class="btn gold full">Save content</button></form></div></section>{% endblock %}
