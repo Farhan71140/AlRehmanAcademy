@@ -77,7 +77,7 @@
 
 <section class="sec ivory" id="contact"><div class="w narrow"><p class="eb rv">Contact &amp; Enquiry</p><h2 class="rv">Begin your <em>enquiry.</em></h2>
 {% for m in get_flashed_messages() %}<div class="note" role="status">{{ m }}</div>{% endfor %}
-<form method="post" action="{{ url_for('enquire') }}" class="form"><input type="hidden" name="_csrf" value="{{ csrf() }}">
+<form method="post" action="{{ url_for('enquire') }}" class="form"><input type="hidden" name="_csrf" value="{{ csrf() }}"><div style="position:absolute;left:-9999px;height:0;overflow:hidden" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
 <label>Full name<input name="name" required maxlength="120"></label><label>Email<input type="email" name="email" required></label>
 <label>Mobile / WhatsApp<input name="phone" required inputmode="tel"></label><label>Age<input type="number" name="age" min="3" max="99"></label>
 <label>Gender<select name="gender"><option>Male</option><option>Female</option></select></label>

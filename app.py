@@ -1,4 +1,4 @@
-import csv, json, os, secrets, time
+import csv, json, os, re, secrets, time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -368,18 +368,39 @@ def health():
 @app.route("/enquire", methods=["POST"])
 def enquire():
     f = request.form
+    thanks = "Thank you. Your enquiry has been received and our admissions team will contact you shortly."
+    back = url_for("home") + "#contact"
+
+    # 1. Honeypot: real visitors never see or fill this hidden field, bots do.
+    if f.get("website"):
+        flash(thanks)
+        return redirect(back)
+
     if not (f.get("name") and f.get("email") and f.get("phone")):
         flash("Please complete name, email and phone.")
-        return redirect(url_for("home") + "#contact")
+        return redirect(back)
+
+    # 2. Values must come from the real dropdowns (bots skip or invent them).
+    if (f.get("category") not in CATS
+            or f.get("gender") not in ("Male", "Female")
+            or f.get("pref") not in ("Online", "In person", "No preference")):
+        flash(thanks)  # look successful to the bot, but save nothing
+        return redirect(back)
+
+    # 3. Links in the name or message are almost always spam.
+    if re.search(r"https?://|www\.|\.com/|\.pro\b", f.get("message", "") + " " + f.get("name", ""), re.I):
+        flash(thanks)
+        return redirect(back)
+
     try:
         age = int(f.get("age") or 0)
     except ValueError:
         age = 0
     run("INSERT INTO enquiries(name,email,phone,age,gender,category,course,pref,message) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-        (f["name"][:120], f["email"][:160], f["phone"][:40], age, f.get("gender", ""), f.get("category", ""),
-         f.get("course", "")[:160], f.get("pref", ""), f.get("message", "")[:2000]))
-    flash("Thank you. Your enquiry has been received and our admissions team will contact you shortly.")
-    return redirect(url_for("home") + "#contact")
+        (f["name"][:120], f["email"][:160], f["phone"][:40], age, f["gender"], f["category"],
+         f.get("course", "")[:160], f["pref"], f.get("message", "")[:2000]))
+    flash(thanks)
+    return redirect(back)
 
 
 # ---------------------------------------------------------------- online payments (Safepay)
@@ -558,6 +579,14 @@ def enquiry_status(eid):
     status = request.form.get("status")
     if status in STATUSES:
         run("UPDATE enquiries SET status=%s WHERE id=%s", (status, eid))
+    return redirect(url_for("admin") + "#enquiries")
+
+
+@app.route("/admin/enquiry/<int:eid>/delete", methods=["POST"])
+@admin_only
+def enquiry_delete(eid):
+    run("DELETE FROM enquiries WHERE id=%s", (eid,))
+    flash("Enquiry deleted.")
     return redirect(url_for("admin") + "#enquiries")
 
 
