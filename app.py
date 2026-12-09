@@ -545,7 +545,7 @@ def admin():
                            rows=many("SELECT * FROM courses ORDER BY category, name"),
                            pays=many("SELECT * FROM payments ORDER BY id DESC LIMIT 200"),
                            paid=many("SELECT currency, SUM(amount_minor) AS total, COUNT(*) AS n FROM payments "
-                                     "WHERE status='paid' GROUP BY currency"))
+                                     "WHERE status='paid' AND env<>'sandbox' GROUP BY currency"))
 
 
 @app.route("/admin/course/<cid>", methods=["GET", "POST"])
@@ -588,6 +588,22 @@ def enquiry_delete(eid):
     run("DELETE FROM enquiries WHERE id=%s", (eid,))
     flash("Enquiry deleted.")
     return redirect(url_for("admin") + "#enquiries")
+
+
+@app.route("/admin/payment/<int:pid>/delete", methods=["POST"])
+@admin_only
+def payment_delete(pid):
+    run("DELETE FROM payments WHERE id=%s AND status<>'paid'", (pid,))  # paid records are never deleted here
+    flash("Record deleted.")
+    return redirect(url_for("admin") + "#payments")
+
+
+@app.route("/admin/payments/clear-test", methods=["POST"])
+@admin_only
+def payments_clear_test():
+    run("DELETE FROM payments WHERE env='sandbox'")
+    flash("Test (sandbox) donation records cleared.")
+    return redirect(url_for("admin") + "#payments")
 
 
 @app.route("/admin/content", methods=["POST"])
